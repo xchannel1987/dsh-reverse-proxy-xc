@@ -203,8 +203,21 @@ export function createLanProxy({ port = 3090, host = '0.0.0.0', upstream = DEFAU
   let cachedSessionCookie = null; // { cookieValue: string, expiresAt: number } | null
   let exchangePromise = null;
 
+  // getLaunchToken 由宿主插件注入，防御性兜底：取令牌失败只记录并降级为
+  // 「不带会话凭证继续转发」，绝不能让异常从 async 请求处理器冒出去拖垮宿主。
+  function safeLaunchToken() {
+    if (typeof getLaunchToken !== 'function') return null;
+    try {
+      const token = getLaunchToken();
+      return typeof token === 'string' && token.length > 0 ? token : null;
+    } catch (err) {
+      log?.(`[dsh-reverse-proxy-xc] getLaunchToken failed: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
   async function fetchLoopbackSessionCookie() {
-    const launchToken = typeof getLaunchToken === 'function' ? getLaunchToken() : null;
+    const launchToken = safeLaunchToken();
     if (!launchToken) return null;
 
     return new Promise((resolve) => {
@@ -284,7 +297,7 @@ export function createLanProxy({ port = 3090, host = '0.0.0.0', upstream = DEFAU
       }
     } else {
       // 传统模式：未开启 bypassToken 时按旧逻辑换取 cookie
-      const launchToken = typeof getLaunchToken === 'function' ? getLaunchToken() : null;
+      const launchToken = safeLaunchToken();
       const method = String(req.method || 'GET').toUpperCase();
       if (launchToken && (method === 'GET' || method === 'HEAD')) {
         const u = new URL(req.url, 'http://dsh.invalid');

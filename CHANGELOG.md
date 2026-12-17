@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.11] - 2026-12-17
+
+### Fixed
+- **修复 DSH 0.3.0-rc.2 上代理收到请求即报 `cannot get property "connection" without inject`，导致宿主 `fatal load failure` 的兼容性问题：**
+  - DSH 0.3.0 将浏览器鉴权从 `connection` 服务迁到独立插件 `@deepseek-ai/dsh-host-authentication-token`，`connection.browserAuth` / `connection.authenticatedUrl` 已不存在；原 `getLaunchToken` 里在请求回调中兜底读取 `ctx.connection` 的写法，被 Cordis 4.2 严格注入检查直接抛错。
+  - 改为监听宿主公开事件 `webserver/entry-url`，从 `host-authentication-token` 贡献的带凭证入口 URL（启动日志 `dsh web: http://...?token=...`）中提取并缓存 launch token；旧版 DSH 的 `connection` 解析仍保留在 `ctx.inject` 回调内，不再在请求路径直接访问 `ctx.connection`；入口 `entries` 在微任务中扫描，避免依赖监听器注册顺序。
+  - `lib/proxy.js` 对 `getLaunchToken()` 增加异常兜底：取令牌失败只记录日志并降级为不带代理注入会话凭证继续转发，不再把异常抛成未捕获异常。
+- `engines.dsh` 从 `>=0.1.7-rc.1` 收紧为 `^0.3.0-rc.2`，明确当前适配的 DSH 版本范围。
+
+### Chore
+- 版本 0.1.9 → 0.1.11；以 `lib/` 为准同步 `src/` 并重新打包。
+
 ## [0.1.9] - 2026-11-11
 
 ### Changed
