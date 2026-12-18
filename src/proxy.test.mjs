@@ -204,3 +204,47 @@ test('createLanProxy 开启 bypassToken 时 WebSocket 握手自动注入合法 s
     up.server.close();
   }
 });
+
+test('WebSocket 升级后上游 socket 被重置不会产生未捕获异常', async () => {
+  const { spawn } = await import('node:child_process');
+  const proxyUrl = new URL('./proxy.js', import.meta.url).href;
+  const childScript = [
+    "import http from 'node:http';",
+    "import net from 'node:net';",
+    `import { createLanProxy } from ${JSON.stringify(proxyUrl)};`,
+    "process.on('uncaughtException', (err) => { console.error('UNCAUGHT ' + (err && err.code)); process.exit(42); });",
+    "process.on('unhandledRejection', (err) => { console.error('UNHANDLED ' + (err && err.code)); process.exit(43); });",
+    "const up = http.createServer();",
+    "up.on('upgrade', (req, socket) => {",
+    "  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n');",
+    "  setTimeout(() => socket.resetAndDestroy(), 100);",
+    "});",
+    "await new Promise((resolve) => up.listen(0, '127.0.0.1', resolve));",
+    "const proxy = await createLanProxy({ port: 0, host: '127.0.0.1', upstream: { host: '127.0.0.1', port: up.address().port }, bypassToken: false, injectHtml: '', log: () => {} });",
+    "let got101 = false;",
+    "const client = net.connect(proxy.port, '127.0.0.1', () => {",
+    "  client.write('GET /api/events.mux HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: Upgrade\\r\\nUpgrade: websocket\\r\\n\\r\\n');",
+    "});",
+    "client.on('data', (d) => {",
+    "  if (!got101 && d.toString().includes('101 Switching Protocols')) { got101 = true; console.log('GOT_101'); }",
+    "});",
+    "client.on('error', () => {});",
+    "await new Promise((resolve) => setTimeout(resolve, 500));",
+    "if (!got101) { console.error('NO_101'); process.exit(44); }",
+    "await proxy.close();",
+    "up.close();",
+    "process.exit(0);",
+  ].join('\n');
+  const result = await new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', childScript], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => child.kill(), 5000);
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }); });
+  });
+  assert.equal(result.code, 0, `子进程应干净退出；stdout=${result.stdout} stderr=${result.stderr}`);
+  assert.ok(result.stdout.includes('GOT_101'), `应完成 WebSocket 升级；stdout=${result.stdout}`);
+  assert.ok(!result.stderr.includes('UNCAUGHT'), `不应出现未捕获异常；stderr=${result.stderr}`);
+});
