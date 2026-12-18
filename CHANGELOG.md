@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.12] - 2026-12-18
+
+### Fixed
+- **修复 WebSocket 升级后上游 socket 出错会带崩整个 DSH 的问题（`fatal uncaught exception: ECONNRESET / EPIPE`）：**
+  - `proxyReq` 触发 `upgrade` 后，Node 不再接管 `proxySocket`；原代码只给浏览器侧 `socket` 挂了 `error` 监听，上游侧 `proxySocket` 没有。手机/浏览器连接在休眠唤醒或页面关闭时被重置，上游 socket 抛出的 `ECONNRESET`（或半关闭后再写触发 `EPIPE`）会变成 `uncaughtException`，被 DSH 的 fail-loud 处理器直接退出进程。
+  - `upgrade` 回调开头即创建 `teardown`，给 `proxySocket` 与 `socket` 都注册 `error` 监听，任一端出错都销毁两端；保留原有 `close` 清理。
+  - 新增回归测试：子进程内模拟上游 WebSocket 升级后 `resetAndDestroy()`，断言不出现未捕获异常并正常退出。
+
+### Chore
+- 版本 0.1.11 → 0.1.12；以 `lib/` 为准同步 `src/` 并重新打包。
+
 ## [0.1.11] - 2026-12-17
 
 ### Fixed
